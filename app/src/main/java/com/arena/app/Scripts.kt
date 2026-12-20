@@ -103,6 +103,13 @@ internal fun buildBlobDownloadScript(url: String, fileName: String, mimeType: St
   }
   (async function() {
     var started = false;
+    var done = false;
+    function cancelIfUnfinished() {
+      if (done) return;
+      done = true;
+      try { AndroidDownload.cancelDownload(token); } catch (e) {}
+    }
+    try { window.addEventListener('pagehide', cancelIfUnfinished); } catch (e) {}
     try {
       var response = await fetch(url);
       if (!response.ok && response.status !== 0) throw new Error('HTTP ' + response.status);
@@ -117,7 +124,9 @@ internal fun buildBlobDownloadScript(url: String, fileName: String, mimeType: St
         if (!AndroidDownload.appendChunk(token, data)) throw new Error('write failed');
       }
       AndroidDownload.finishDownload(token);
+      done = true;
     } catch (err) {
+      done = true;
       if (started) { try { AndroidDownload.cancelDownload(token); } catch (e) {} }
       try { AndroidDownload.reportFailure(token, String(err && err.message || err)); } catch (e) {}
     }

@@ -38,7 +38,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // CI supplies a generated release keystore; local builds fall back to debug signing.
+            // CI supplies the release keystore via secrets; local builds fall back to debug signing.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }

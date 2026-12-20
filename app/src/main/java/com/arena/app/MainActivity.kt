@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -28,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -150,12 +150,7 @@ class MainActivity : AppCompatActivity() {
 
         currentUserAgent = chromeLikeUserAgent(WebSettings.getDefaultUserAgent(this))
         downloadBridge = DownloadBridge(applicationContext)
-        configureWebView(webView, isPopup = false)
-        webView.webViewClient = ArenaWebViewClient(isPopup = false)
-        webView.webChromeClient = ArenaChromeClient(isPopup = false)
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
-            handleDownload(webView, url, userAgent, contentDisposition, mimeType, contentLength)
-        }
+        configureMainWebView()
 
         applyTheme(isNightMode(), force = true)
         setupInsets()
@@ -199,6 +194,7 @@ class MainActivity : AppCompatActivity() {
         pendingWebPermission = null
         pendingStorageAction = null
         pendingStorageDeniedAction = null
+        if (::downloadBridge.isInitialized) downloadBridge.cancelAll()
         closePopup()
         CookieManager.getInstance().flush()
         if (::webView.isInitialized) {
@@ -215,12 +211,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        webView = WebView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            isFocusable = true
-            isFocusableInTouchMode = true
-            overScrollMode = View.OVER_SCROLL_NEVER
-        }
+        webView = createMainWebView()
         root.addView(webView)
 
         errorView = LinearLayout(this).apply {
@@ -363,6 +354,39 @@ class MainActivity : AppCompatActivity() {
             .trim()
     }
 
+    private fun createMainWebView(): WebView = WebView(this).apply {
+        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        overScrollMode = View.OVER_SCROLL_NEVER
+    }
+
+    private fun configureMainWebView() {
+        configureWebView(webView, isPopup = false)
+        webView.webViewClient = ArenaWebViewClient(isPopup = false)
+        webView.webChromeClient = ArenaChromeClient(isPopup = false)
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
+            handleDownload(webView, url, userAgent, contentDisposition, mimeType, contentLength)
+        }
+    }
+
+    private fun recoverFromRendererCrash() {
+        if (::downloadBridge.isInitialized) downloadBridge.cancelAll()
+        closePopup()
+        val target = webView.url?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: START_URL
+        val dead = webView
+        root.removeView(dead)
+        runCatching { dead.stopLoading() }
+        runCatching { dead.destroy() }
+        webView = createMainWebView()
+        root.addView(webView, 0)
+        configureMainWebView()
+        errorView.visibility = View.GONE
+        mainFrameError = false
+        lastFailedUrl = null
+        webView.loadUrl(target)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(target: WebView, isPopup: Boolean) {
         target.setBackgroundColor(if (darkTheme) DARK_BACKGROUND else LIGHT_BACKGROUND)
@@ -458,37 +482,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun openExternal(url: String) {
         try {
-            if (url.startsWith("intent:", ignoreCase = true)) {
-                val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-                try {
-                    startActivity(intent)
-                } catch (e: Exception) {
-                    val fallback = intent.getStringExtra("browser_fallback_url")
-                    if (!fallback.isNullOrBlank() &&
-                        (fallback.startsWith("https://", true) || fallback.startsWith("http://", true))
-                    ) {
-                        startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).addCategory(Intent.CATEGORY_BROWSABLE)
-                        )
-                    } else {
-                        toast("No app can open this link")
-                    }
-                }
-            } else {
-                val scheme = Uri.parse(url).scheme?.lowercase(Locale.US).orEmpty()
-                if (scheme == "file" || scheme == "content" || scheme == "javascript" ||
-                    scheme == "data" || scheme == "blob" || scheme == "about" || scheme.isEmpty()
-                ) {
-                    toast("This link can't be opened")
-                    return
-                }
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                }
-                startActivity(intent)
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            if (scheme == "file" || scheme == "content" || scheme == "javascript" ||
+                scheme == "data" || scheme == "blob" || scheme == "about" ||
+                scheme == "intent" || scheme.isEmpty()
+            ) {
+                toast("This link can't be opened")
+                return
             }
-        } catch (e: ActivityNotFoundException) {
-            toast("No app can open this link")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+            startActivity(intent)
         } catch (e: Exception) {
             toast("No app can open this link")
         }
@@ -558,8 +564,18 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            if (isPopup) {
+                if (view == null || view === popupWebView) closePopup()
+                return true
+            }
+            if (view == null || view === webView) recoverFromRendererCrash()
+            return true
+        }
+
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (!isPopup && view === webView) {
+                downloadBridge.cancelAll()
                 mainFrameError = false
                 lastFailedUrl = null
                 errorView.visibility = View.GONE
@@ -837,8 +853,19 @@ class MainActivity : AppCompatActivity() {
         else -> null
     }
 
+    private fun isArenaHttpsOrigin(origin: Uri?): Boolean {
+        if (origin == null) return false
+        val scheme = origin.scheme?.lowercase(Locale.US) ?: return false
+        val host = origin.host?.lowercase(Locale.US) ?: return false
+        return scheme == "https" && (host == "arena.ai" || host.endsWith(".arena.ai"))
+    }
+
     private fun handleWebPermissionRequest(request: PermissionRequest?) {
         if (request == null) return
+        if (!isArenaHttpsOrigin(request.origin)) {
+            runCatching { request.deny() }
+            return
+        }
         pendingWebPermission?.let { old -> runCatching { old.deny() } }
         pendingWebPermission = null
         val resources = request.resources ?: emptyArray()
@@ -982,7 +1009,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun executeBlobDownloadScript(url: String, fileName: String, mimeType: String) {
-        val script = buildBlobDownloadScript(url, fileName, mimeType, downloadBridge.token)
+        val script = buildBlobDownloadScript(url, fileName, mimeType, downloadBridge.newToken())
         webView.evaluateJavascript(script, null)
     }
 

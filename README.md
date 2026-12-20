@@ -6,7 +6,7 @@ Native-feel Android wrapper for [arena.ai](https://arena.ai): single-Activity Ko
 
 1. Download the latest APK: [app-release.apk](https://github.com/Mohammed-07-Ka/insta/releases/download/latest/app-release.apk)
 2. On Android 7.0+, allow "Install unknown apps" for your browser or files app when prompted, then open the APK and install it.
-3. CI signs every build with a fresh generated key, so uninstall an older copy first if Android reports a signature mismatch.
+3. One-time: if you installed an older build signed by the earlier rotating key, uninstall it once when Android reports a signature mismatch. CI now reuses one release key, so later updates install in place.
 4. Build artifacts are also attached to each [Actions](../../actions) run as `arena-apk`.
 
 ## Change the URL
@@ -30,4 +30,4 @@ const val START_URL = "https://arena.ai/"
 
 ## Build locally
 
-Requires JDK 17 and Android SDK platform 35. Run `./gradlew assembleRelease` (uses the debug key unless `RELEASE_KEYSTORE_PATH`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are set). CI is defined in `.github/workflows/build-apk.yml`.
+Requires JDK 17 and Android SDK platform 35. Run `./gradlew assembleRelease` (uses the debug key unless `RELEASE_KEYSTORE_PATH`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are set). CI reads `RELEASE_KEYSTORE_BASE64` and `RELEASE_KEYSTORE_PASSWORD` from repository secrets (alias `arena`); CI is defined in `.github/workflows/build-apk.yml`.
