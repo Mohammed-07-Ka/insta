@@ -1,0 +1,1 @@
+# WebView JavaScript bridges are kept by name. Release builds do not enable minification.
